@@ -737,6 +737,14 @@
   ],
   "events": [
     {
+      "type": "desktop-pet.conversation-opportunity",
+      "description": {
+        "zh": "对话停了一会儿，或电脑从空闲恢复活跃，桌宠可以决定是否主动开口。",
+        "en": "The conversation has gone quiet or the computer is active again, giving the pet an opportunity to start a conversation."
+      },
+      "trigger": "flush"
+    },
+    {
       "type": "desktop-pet.message",
       "description": {
         "zh": "使用者在气泡里或对话页上打了字,对话页上的可带图片。",

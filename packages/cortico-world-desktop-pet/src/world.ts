@@ -52,6 +52,7 @@ import { joinSpeech, looksHallucinated } from './asr/result.ts';
 import { toSimplified } from './asr/simplify.ts';
 import { estimateSeconds, parseActions, parseScript, vocabChange, vocabTable, type VocabWord } from './script.ts';
 import { ActivityGroup, ChatSockets, SELF_TYPE, chatHistory, chatItem, chatRefs, type ChatFigure } from './chat.ts';
+import { CONVERSATION_OPPORTUNITY, MAX_PROACTIVE_COOLDOWN_MS, PROACTIVE_LINE, ProactiveChat, type ProactiveChatFrequency, type DesktopPresence } from './proactive-chat.ts';
 import { ASK_OPTION_MAX, petToolDecls } from './tools.ts';
 import { COO, figurePacks, lookOf, modelName, nameIn, packFor, type FigurePack, type MoveTarget, type PackProblem, type PackScan } from './packs.ts';
 import { moveChange, moveTable, readMove } from './moves.ts';
@@ -112,6 +113,8 @@ const IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 const IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 /** How often config edits from the console reach the pages: short enough that the size slider moves the pet with it. */
 const PREFS_SYNC_MS = 150;
+
+const isConversationInput = (type: string) => type === 'desktop-pet.message' || type === 'desktop-pet.speech' || type === 'desktop-pet.answer';
 /** Talk-key polling interval: well under the shortest key tap. */
 const HOTKEY_POLL_MS = 30;
 /**
@@ -252,6 +255,10 @@ export interface DesktopPetWorldOptions {
   /** The bot's name for the menu header, the chat page and computer use's question; read at each use. */
   botName?: () => string;
   controls?: PetBotControls;
+  /** Whether the embedding app has enabled proactive chat and can accept a new wake. */
+  canInitiateConversation?: () => boolean;
+  proactiveChatFrequency?: () => ProactiveChatFrequency;
+  hasConversationModel?: () => boolean;
   /** Reads the talk key; tests pass a scripted one. */
   watchHotkey?: typeof watchHotkey;
   /** Starts the system recognizer's helper; tests pass a fake. */
@@ -448,6 +455,8 @@ export class DesktopPetWorld implements World {
   private screen: { w: number; h: number } | null = null;
   /** The pet window said it is hidden (its menu's or the tray's 「隐藏」); reset when a page connects. */
   private petHidden = false;
+  private bubbleBusy = false;
+  private readonly proactiveChat: ProactiveChat;
   /** `onDesktop` as last told to `onDesktopChange`, null before the first time. */
   private desktopTold: boolean | null = null;
   /** When each line sent by `pet_say` is estimated to be over, in sending order; the last one is when the bubble is free. */
@@ -524,6 +533,7 @@ export class DesktopPetWorld implements World {
 
   constructor(private readonly opts: DesktopPetWorldOptions) {
     this.cfg = opts.cfg;
+    this.proactiveChat = new ProactiveChat(opts.proactiveChatFrequency);
     this.sized = { figure: this.cfg.skin.figure ?? COO, scale: this.cfg.window.scale };
     this.cua = new Cua({
       cfg: () => this.cfg.cua,
@@ -749,6 +759,13 @@ export class DesktopPetWorld implements World {
   async start(host: WorldHost): Promise<void> {
     this.host = host;
     this.startCursor = host.store.latestCursor() + 1;
+    if (this.opts.canInitiateConversation) {
+      const fromTs = new Date(Date.now() - MAX_PROACTIVE_COOLDOWN_MS).toISOString();
+      for (const senderKey of [CONVERSATION_OPPORTUNITY, PROACTIVE_LINE]) {
+        const last = host.store.range({ source: this.id, senderKey, fromTs, limit: 1 }).at(-1);
+        if (last) this.proactiveChat.restoreContactAt(Date.parse(last.ts));
+      }
+    }
     this.log = host.log;
     this.cua.start(host);
     // the words and targets the prompt is rendered with, until the bot is told otherwise
@@ -796,6 +813,8 @@ export class DesktopPetWorld implements World {
   }
 
   async stop(): Promise<void> {
+    this.proactiveChat.cancel();
+    this.proactiveChat.endTurn();
     this.discardSpeech();
     this.voiceGeneration++;
     this.runningEngine = null;
@@ -846,6 +865,7 @@ export class DesktopPetWorld implements World {
   }
 
   onTurnEnded(): void {
+    this.proactiveChat.endTurn();
     this.touchWoke = false;
     this.fireworksOffered = false;
     this.cua.onTurnEnded();
@@ -871,13 +891,15 @@ export class DesktopPetWorld implements World {
     return {
       // the pet shows nothing of the stream itself; its tools act when they run
       externalizes: () => false,
-      onEvent: (event) => this.status.onEvent(event),
+      onEvent: (event) => { if (!this.proactiveChat.hidesStatus) this.status.onEvent(event); },
     };
   }
 
   onRunPhase(phase: RunPhase): void {
     this.phase = phase;
-    this.status.onPhase(phase);
+    if (phase.state === 'idle') this.proactiveChat.endTurn();
+    if (phase.state === 'idle' || !this.proactiveChat.hidesStatus) this.status.onPhase(phase);
+    if (this.proactiveChat.hidesStatus) return;
     if (this.activity.observe(phase, Date.now())) this.chat.broadcast({ t: 'activity', steps: this.activity.steps, startedAt: this.activity.startedAt });
     if (phase.state === 'idle') void this.closeActivity();
     this.chat.broadcast({ t: 'phase', phase });
@@ -888,6 +910,13 @@ export class DesktopPetWorld implements World {
    * first, then a `delivered` record the history places the message at.
    */
   onEventsSettled(events: readonly EventEnvelope[], outcome: 'delivered' | 'discarded'): void {
+    const hasOpportunity = events.some((e) => e.type === CONVERSATION_OPPORTUNITY);
+    if (hasOpportunity) this.proactiveChat.opportunitySettled(outcome === 'delivered');
+    if (outcome === 'delivered' && events.some((e) => isConversationInput(e.type))) {
+      this.proactiveChat.userMessageDelivered(this.proactiveChatEnabled());
+    } else if (!hasOpportunity && outcome === 'delivered' && events.some((e) => e.type === 'desktop-pet.touch')) {
+      this.proactiveChat.endTurn();
+    }
     if (outcome === 'delivered' && events.some((e) => e.senderKey === `${HOLIDAY_TYPE}.newYear2027`)) this.fireworksOffered = true;
     const cursors = events
       .filter((e) => this.pendingChat.delete(e.cursor) || (e.cursor < this.startCursor && chatItem(e)?.kind === 'user'))
@@ -901,6 +930,36 @@ export class DesktopPetWorld implements World {
         : null;
       this.chat.broadcast({ t: 'settled', cursors, outcome, ...(at !== null ? { at } : {}) });
     })();
+  }
+
+  setDesktopPresence(state: DesktopPresence): void {
+    if (!this.proactiveChatEnabled()) this.proactiveChat.cancel();
+    if (this.proactiveChat.setPresence(state)) this.offerConversation('active');
+  }
+
+  private proactiveChatEnabled(): boolean {
+    return this.opts.canInitiateConversation?.() === true && !this.opts.controls?.isPaused?.();
+  }
+
+  private canOpenConversation(): boolean {
+    return this.proactiveChatEnabled() && this.proactiveChat.desktopAvailable && this.server.petInWindow && !this.petHidden
+      && !this.quiet && !this.bubbleBusy && !this.ask && !this.dialogs.size && !this.confirms.size
+      && !this.micHeld && !this.wasSpeaking && !this.transcribing && !this.pendingChat.size
+      && !this.sayEnds.some((line) => line.at > Date.now());
+  }
+
+  private offerConversation(reason: 'quiet' | 'active'): void {
+    const host = this.host;
+    if (!host || (this.phase && this.phase.state !== 'idle') || !this.canOpenConversation() || this.opts.hasConversationModel?.() === false) return;
+    const offer = this.proactiveChat.offer(Date.now());
+    if (!offer) return;
+    host.pushDeferred({
+      type: CONVERSATION_OPPORTUNITY,
+      senderKey: CONVERSATION_OPPORTUNITY,
+      origin: 'internal',
+      render: () => this.proactiveChat.render(offer, Date.now(), this.canOpenConversation() && this.opts.hasConversationModel?.() !== false)
+        ? this.t.conversationOpportunity(reason) : null,
+    }, { trigger: 'flush' });
   }
 
   /** The steps since the pet's last line become one record: before each line, when the loop goes idle, before a waiting message is placed. */
@@ -1101,6 +1160,11 @@ export class DesktopPetWorld implements World {
 
   /** Config is a live object edited by the console; changes reach the pages within PREFS_SYNC_MS. */
   private syncPrefs(): void {
+    if (this.proactiveChatEnabled()) {
+      if (this.proactiveChat.conversationQuiet(Date.now(), this.phase?.state === 'idle' && this.canOpenConversation())) {
+        this.offerConversation('quiet');
+      }
+    } else this.proactiveChat.cancel();
     this.followFigure();
     this.segmenter.configure(this.segmentConfig());
     if (!this.holdPreRollEnabled()) this.holdPreRoll.length = 0;
@@ -1327,6 +1391,10 @@ export class DesktopPetWorld implements World {
         return;
       }
       case 'visibility': this.petHidden = msg.hidden === true; this.tellDesktop(); return;
+      case 'bubble-busy':
+        this.bubbleBusy = msg.busy === true;
+        if (this.bubbleBusy) this.proactiveChat.userInput();
+        return;
       case 'text': {
         const text = typeof msg.text === 'string' ? msg.text.trim().slice(0, BOX_TEXT_MAX) : '';
         const images = parseChatImages(msg.images, this.userName, petText(this.appLanguage).chat, this.t);
@@ -1490,6 +1558,7 @@ export class DesktopPetWorld implements World {
     const on = this.server.petInWindow && !this.petHidden;
     if (on === this.desktopTold) return;
     this.desktopTold = on;
+    if (!on) this.proactiveChat.cancel();
     this.opts.onDesktopChange?.(on);
     if (on) this.tellHoliday();
   }
@@ -1510,6 +1579,7 @@ export class DesktopPetWorld implements World {
 
   private onPageGone(): void {
     this.log?.info('桌宠页面断开');
+    this.bubbleBusy = false;
     this.holdPreRoll.length = 0;
     this.tellDesktop();
     for (const [id, d] of this.dialogs) { d({ unavailable: true }); this.dialogs.delete(id); }
@@ -1544,6 +1614,7 @@ export class DesktopPetWorld implements World {
 
   private onTouch(msg: PageMessage): void {
     if (!this.cfg.touch.enabled) return;
+    this.proactiveChat.userInput();
     const kind = String(msg.kind);
     if (kind === 'grab') return;
     // the part a poke landed on, when the pack's manifest lists it
@@ -1615,6 +1686,7 @@ export class DesktopPetWorld implements World {
   ): Promise<EventEnvelope | null> {
     const host = this.host;
     if (!host) return null;
+    if (isConversationInput(type)) this.proactiveChat.userInput();
     try {
       const e = await host.pushEvent({ type, source: this.id, senderKey, ts: nowIso(this.opts.timezone), text: this.stamp() + text, ...extra }, { trigger });
       const item = chatItem(e);
@@ -1630,11 +1702,11 @@ export class DesktopPetWorld implements World {
   }
 
   /** Stores what the pet said or did for the chat page; never delivered to the bot. Resolves to its cursor. */
-  private async record(meta: Record<string, unknown>, text: string, blobs: BlobInput[] = []): Promise<number | null> {
+  private async record(meta: Record<string, unknown>, text: string, blobs: BlobInput[] = [], senderKey = SELF_TYPE): Promise<number | null> {
     const host = this.host;
     if (!host) return null;
     try {
-      const e = await host.pushEvent({ type: SELF_TYPE, source: this.id, senderKey: SELF_TYPE, ts: nowIso(this.opts.timezone), text, meta, ...(blobs.length ? { blobs } : {}) }, { deliver: false });
+      const e = await host.pushEvent({ type: SELF_TYPE, source: this.id, senderKey, ts: nowIso(this.opts.timezone), text, meta, ...(blobs.length ? { blobs } : {}) }, { deliver: false });
       const item = chatItem(e);
       if (item) this.chat.broadcast({ t: 'item', item });
       return e.cursor;
@@ -2321,8 +2393,13 @@ export class DesktopPetWorld implements World {
       pet_cua_open_settings: async () => this.openCuaSettings(),
     };
     const own = petToolDecls(this.appLanguage).map((decl) => ({ ...decl, handler: handlers[decl.name], ...(decl.name === 'pet_move_to' ? { interruptible: true } : {}) }));
-    if (this.cuaOn) return [...own, ...this.cua.tools()];
-    return this.cuaCanOpen ? [...own, ...CUA_OFF_TOOL_DECLS.map((decl) => ({ ...decl, handler: handlers[decl.name] }))] : own;
+    const computer = this.cuaOn ? this.cua.tools() : this.cuaCanOpen
+      ? CUA_OFF_TOOL_DECLS.map((decl) => ({ ...decl, handler: handlers[decl.name] })) : [];
+    return [...own, ...computer].map((tool) => tool.name === 'pet_say' ? tool : {
+      ...tool,
+      handler: async (args, ctx): Promise<string | ToolOutcome> => this.proactiveChat.inTurn
+        ? { text: this.t.conversationOnlySay, failed: true } : tool.handler(args, ctx),
+    });
   }
 
   private notConnected(tool: string): ToolOutcome {
@@ -2332,16 +2409,25 @@ export class DesktopPetWorld implements World {
   }
 
   private async say(args: Record<string, unknown>): Promise<ToolOutcome> {
+    const proactive = this.proactiveChat.inTurn;
+    if (proactive && (!this.proactiveChat.canSpeak(Date.now()) || !this.canOpenConversation() || this.opts.hasConversationModel?.() === false)) {
+      return { text: this.t.conversationUnavailable, failed: true };
+    }
     const script = typeof args.script === 'string' ? args.script : '';
+    const { beats, dropped } = parseScript(script, this.vocab());
+    if (proactive && (beats.length !== 1 || !beats[0]?.text || (Array.isArray(args.images) && args.images.length))) {
+      return { text: this.t.conversationOneBubble, failed: true };
+    }
     const shown = this.shownImages(args.images);
     if (!shown.ok) return { text: shown.reason, failed: true };
-    const { beats, dropped } = parseScript(script, this.vocab());
     const spoken = beats.some((b) => b.text || b.actions.length || b.anchors.length);
     if (!spoken && shown.blobs.length === 0) return { text: this.t.sayEmpty, failed: true };
     const id = nextId('s');
     if (spoken && !this.server.sendPet({ t: 'say', id, beats })) return this.notConnected('pet_say');
+    if (proactive) this.proactiveChat.spoke(Date.now());
     void this.closeActivity();
-    void this.record({ kind: 'say', beats: beats.map((b) => ({ text: b.text, ...moodOf(b.actions, this.vocab()) })) }, beats.map((b) => b.text).join(''), shown.blobs);
+    void this.record({ kind: 'say', beats: beats.map((b) => ({ text: b.text, ...moodOf(b.actions, this.vocab()) })) },
+      beats.map((b) => b.text).join(''), shown.blobs, proactive ? PROACTIVE_LINE : SELF_TYPE);
     if (!spoken) return { text: this.t.imagesShown(shown.blobs.length, this.chat.size > 0) };
     const now = Date.now();
     const selfSec = estimateSeconds(beats, this.cfg.window.bubbleSpeed, this.cfg.speech.enabled ? speechTextSteps : undefined, this.cfg.window.sayBubbleHoldSec);

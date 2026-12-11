@@ -145,7 +145,7 @@ function connect() {
   if (windowKey) params.set('key', windowKey);
   ws = new WebSocket(`ws://${location.host}/socket?${params}`);
   ws.binaryType = 'arraybuffer';
-  ws.onopen = () => { backoff = 500; watching = false; send({ t: 'hello', screen: { w: innerWidth, h: innerHeight }, host: host ? 'window' : 'tab' }); reportVisibility(); };
+  ws.onopen = () => { backoff = 500; watching = false; send({ t: 'hello', screen: { w: innerWidth, h: innerHeight }, host: host ? 'window' : 'tab' }); reportVisibility(); reportBubbleBusy(true); };
   ws.onmessage = (e) => { try { onOrder(JSON.parse(e.data)); } catch (err) { console.error(err); } };
   ws.onclose = (e) => {
     ws = null;
@@ -584,6 +584,14 @@ function lightFireworks(l) {
 /* ---------- say / ask ---------- */
 const queue = [];
 let item = null;
+let bubbleBusy = false;
+function reportBubbleBusy(force = false) {
+  if (!host) return;
+  const busy = item !== null || queue.length > 0;
+  if (busy === bubbleBusy && !force) return;
+  bubbleBusy = busy;
+  send({ t: 'bubble-busy', busy });
+}
 /** Where typing pauses: sentence and clause marks, Latin and full-width (Chinese and Japanese share 。、). */
 const PAUSE = /[,.!?;:…，。！？；：、]/, SILENT = /[\s,.!?;:…，。！？；：、「」『』()（）]/;
 
@@ -614,6 +622,7 @@ function openBubble(kind, html) {
   bubble.hidden = false;
   void bubble.offsetWidth;
   bubble.classList.add('pop');
+  reportBubbleBusy();
 }
 /**
  * Coo's bubble for a line of `text`, as narrow as the whole line allows (ui.js balancedWidth): the line types into it,
@@ -667,6 +676,7 @@ function closeBubble() {
   if (item) item.endedAt = T;
   item = null;
   speech.stop();
+  reportBubbleBusy();
 }
 
 /**
@@ -3072,6 +3082,7 @@ function frame(steps, now, last) {
       T += dt;
       stepActs();
       stepDialog(dt);
+      reportBubbleBusy();
       stepTalkRead(dt);
       stepTalkMotion();
       stepLines();

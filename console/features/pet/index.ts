@@ -34,6 +34,7 @@
  */
 
 import { actionProblem } from '../../base/ui/problem.ts';
+import { DEFAULT_PROACTIVE_FREQUENCY, PROACTIVE_CHAT_FREQUENCIES, PROACTIVE_TIMING, isProactiveChatFrequency, type ProactiveChatFrequency } from 'cortico-world-desktop-pet/proactive-chat';
 import { ICONS } from 'cortico-world-desktop-pet/web/ui.js';
 import { SOUND_KINDS as PAGE_SOUND_KINDS } from 'cortico-world-desktop-pet/web/sound.js';
 import { captureKey, PRESSES, splitTaps, withTaps } from 'cortico-world-desktop-pet/webui/key-capture.ts';
@@ -56,6 +57,8 @@ const SOUND_GROUP = 'world:desktop-pet:sound';
 const STATS_GROUP = 'companion';
 const STATS_KEY = 'companion.telemetry';
 const AUTO_UPDATE_KEY = 'companion.autoUpdate';
+const PROACTIVE_CHAT_KEY = 'companion.proactiveChat';
+const PROACTIVE_FREQUENCY_KEY = 'companion.proactiveChatFrequency';
 const STATS_DOC = 'https://github.com/Pal-AI-Lab/Coopanion/blob/main/docs/TELEMETRY.md';
 /** Whether the Chat page shows its context ring (features/chat/context.ts), in the `companion` group; off by default. */
 const RING_KEY = 'companion.contextRing';
@@ -179,6 +182,35 @@ async function mount(ctx: PageContext): Promise<void> {
   const botName = ui.input();
   botName.placeholder = DEFAULT_NAME;
   const autoUpdate = ui.checkbox(S.autoUpdate, { onChange: (on) => void save(AUTO_UPDATE_KEY, on, STATS_GROUP, autoUpdate.el) });
+  let savedFrequency: ProactiveChatFrequency = DEFAULT_PROACTIVE_FREQUENCY;
+  let hasFrequency = false;
+  const frequencyHint = ui.h('p', 'home-note');
+  const frequency = ui.select({
+    options: PROACTIVE_CHAT_FREQUENCIES.map((value) => ({ value, label: S.proactiveLevels[value] })),
+    onChange: async (value) => {
+      if (!isProactiveChatFrequency(value)) return;
+      showFrequency(value);
+      frequency.disabled = true;
+      if (await save(PROACTIVE_FREQUENCY_KEY, value, STATS_GROUP, frequency)) savedFrequency = value;
+      frequency.disabled = false;
+      showFrequency(savedFrequency);
+    },
+  });
+  frequency.setAttribute('aria-label', S.proactiveFrequency);
+  function showFrequency(value: ProactiveChatFrequency): void {
+    frequency.value = value;
+    const { quietMinutes, cooldownMinutes } = PROACTIVE_TIMING[value];
+    frequencyHint.textContent = S.proactiveTiming(quietMinutes, cooldownMinutes);
+  }
+  const proactiveChat = ui.checkbox(S.proactiveChat, { onChange: (on) => {
+    frequencyRow.hidden = !on || !hasFrequency;
+    void save(PROACTIVE_CHAT_KEY, on, STATS_GROUP, proactiveChat.el).then((saved) => {
+      if (!saved && !signal.aborted && proactiveChat.checked === on) {
+        proactiveChat.setChecked(!on);
+        frequencyRow.hidden = !proactiveChat.checked || !hasFrequency;
+      }
+    });
+  } });
   const roam = ui.segmented([
     { value: 'free', label: S.roamFree }, { value: 'calm', label: S.roamCalm }, { value: 'off', label: S.roamOff },
   ], { size: 'sm', onSelect: (v) => void save(KEYS.roam, v, GROUP, roam.el) });
@@ -514,9 +546,15 @@ async function mount(ctx: PageContext): Promise<void> {
     row(S.statsLabel, statsBox, S.statsHint),
   );
   const behavior = ui.sheet({ title: S.groupBehavior });
+  const proactiveChatRow = row(S.proactiveChatLabel, proactiveChat.el, S.proactiveChatHint);
+  proactiveChatRow.hidden = true;
+  const frequencyRow = row(S.proactiveFrequency, frequency, frequencyHint);
+  frequencyRow.hidden = true;
   behavior.body.append(
     row(S.roam, roam.el),
     row(S.wake, wake.el, wakeHint),
+    proactiveChatRow,
+    frequencyRow,
     row(S.self, selfMode.el, selfHint),
     row(S.hover, hoverBox, S.hoverHint(MAX_HOVER)),
     row(S.dblclickLabel, dblclick.el),
@@ -770,6 +808,15 @@ async function mount(ctx: PageContext): Promise<void> {
     if (typeof statsValues[STATS_KEY] === 'boolean') stats.setChecked(statsValues[STATS_KEY] as boolean);
     autoUpdateRow.hidden = typeof statsValues[AUTO_UPDATE_KEY] !== 'boolean';
     if (!autoUpdateRow.hidden) autoUpdate.setChecked(statsValues[AUTO_UPDATE_KEY] as boolean);
+    proactiveChatRow.hidden = typeof statsValues[PROACTIVE_CHAT_KEY] !== 'boolean';
+    if (!proactiveChatRow.hidden) proactiveChat.setChecked(statsValues[PROACTIVE_CHAT_KEY] === true);
+    const level = statsValues[PROACTIVE_FREQUENCY_KEY];
+    hasFrequency = Object.hasOwn(statsValues, PROACTIVE_FREQUENCY_KEY);
+    frequencyRow.hidden = proactiveChatRow.hidden || !proactiveChat.checked || !hasFrequency;
+    if (!frequency.disabled && hasFrequency) {
+      savedFrequency = isProactiveChatFrequency(level) ? level : DEFAULT_PROACTIVE_FREQUENCY;
+      showFrequency(savedFrequency);
+    }
     ring.setChecked(statsValues[RING_KEY] === true);
     if (typeof statsValues[LANGUAGE_KEY] === 'string' && document.activeElement !== language) {
       // before the choices arrive the select keeps the value as a lone option

@@ -29,7 +29,7 @@ let seq = 0;
 
 export class ScriptedModel implements ResponseClient {
   readonly turns: Turn[] = [];
-  constructor(private readonly script: (turn: Turn) => Step) {}
+  constructor(private readonly script: (turn: Turn) => Step | Promise<Step>) {}
 
   async respond(request: Request, options: GenerateOptions = {}): Promise<Generation> {
     const turn: Turn = {
@@ -38,7 +38,7 @@ export class ScriptedModel implements ResponseClient {
       tools: ((request.tools ?? []) as Array<{ name?: string }>).map((t) => t.name ?? ''),
     };
     this.turns.push(turn);
-    const step = this.script(turn);
+    const step = await this.script(turn);
     const response = createResponse(`resp_${++seq}`, request);
     response.status = 'completed';
     response.output = ('text' in step
@@ -106,8 +106,9 @@ export async function startBot(opts: {
   worlds: WorldDefinition<WorldSection>[];
   sections?: Record<string, unknown>;
   model: ScriptedModel;
+  root?: string;
 }): Promise<Bot<CoreConfig>> {
-  const root = mkdtempSync(join(tmpdir(), 'cortico-e2e-'));
+  const root = opts.root ?? mkdtempSync(join(tmpdir(), 'cortico-e2e-'));
   const ids = opts.worlds.map((w) => w.id);
   const base: BotDefinition<CoreConfig> = {
     id: 'e2e',

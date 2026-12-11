@@ -5,6 +5,7 @@ const MAC = process.platform === 'darwin';
 
 const de: Translation<CoreText> = {
   settings: {
+    proactiveChat: { title: "Aktive Gesprächsaufnahme", description: "Coo kann nach einer Gesprächspause oder bei deiner Rückkehr an den Computer ein Gespräch beginnen. Dafür fragt Coo nur den Leerlaufstatus des Systems ab.", frequency: "Gesprächshäufigkeit" },
     autoUpdate: { title: "Automatische Updates", description: "Updates werden automatisch heruntergeladen und beim Beenden installiert. Ausschalten stoppt sofort die Suche und Downloads und verhindert die automatische Installation bereits heruntergeladener Updates." },
     language: { title: 'Sprache', description: 'Die Oberfläche und Coo verwenden diese Sprache. Gilt sofort.' },
     telemetry: { title: 'Anonyme Nutzungsstatistik', description: 'Sendet Nutzungszahlen und Einstellungen, nie Unterhaltungen, um Coopanion zu verbessern. Die Felder stehen in docs/TELEMETRY.md.' },

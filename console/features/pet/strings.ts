@@ -10,6 +10,12 @@ import { S as it } from './strings.it.ts';
 import { S as ru } from './strings.ru.ts';
 
 const zh = {
+  proactiveChatLabel: "主动聊天",
+  proactiveChat: "允许 Coo 主动开口",
+  proactiveChatHint: "对话停了一会儿，或你回到电脑前时，Coo 可以主动开口。只读取系统空闲状态。",
+  proactiveFrequency: "主动聊天频率",
+  proactiveLevels: { low: "偶尔", medium: "标准", high: "频繁" },
+  proactiveTiming: (quiet: number, cooldown: number) => `对话安静 ${quiet} 分钟后可尝试开口；即使没有开口，两次尝试也至少间隔 ${cooldown} 分钟。`,
   launchAtLoginLabel: "开机启动",
   launchAtLogin: "开机时自动启动 Coopanion",
   autoUpdateLabel: "自动更新",
@@ -163,6 +169,12 @@ const zh = {
 };
 
 export const en: typeof zh = {
+  proactiveChatLabel: "Proactive chat",
+  proactiveChat: "Let Coo start conversations",
+  proactiveChatHint: "Coo can start a conversation after a pause in the chat or when you return to your computer. It only reads the system’s idle state.",
+  proactiveFrequency: "Proactive chat frequency",
+  proactiveLevels: { low: "Occasional", medium: "Standard", high: "Frequent" },
+  proactiveTiming: (quiet: number, cooldown: number) => `Coo may speak after ${quiet} min of quiet. Attempts are at least ${cooldown} min apart, even if Coo stays silent.`,
   launchAtLoginLabel: "Start at login",
   launchAtLogin: "Start Coopanion when you sign in",
   autoUpdateLabel: "Automatic updates",

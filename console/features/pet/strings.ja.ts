@@ -1,6 +1,12 @@
 import type { en } from './strings.ts';
 
 export const S: Partial<typeof en> = {
+  proactiveChatLabel: "自発的な会話",
+  proactiveChat: "Coo から話しかける",
+  proactiveChatHint: "会話が途切れたときや、あなたがパソコンに戻ったときに、Coo が話しかけることがあります。取得するのはシステムのアイドル状態だけです。",
+  proactiveFrequency: "話しかける頻度",
+  proactiveLevels: { low: "控えめ", medium: "標準", high: "多め" },
+  proactiveTiming: (quiet: number, cooldown: number) => `会話が途切れて ${quiet} 分たつと、Coo が話しかけることがあります。何も言わなかった場合も、次の機会まで少なくとも ${cooldown} 分空きます。`,
   launchAtLoginLabel: "自動起動",
   launchAtLogin: "ログイン時に Coopanion を起動",
   autoUpdateLabel: "自動更新",

@@ -38,7 +38,7 @@
  * system's, handed to the Core as `COOPANION_SYSTEM_LANGUAGE`. The settings window's preload keeps the
  * console in the app language (`settings-preload.cjs`).
  */
-const { app, crashReporter, BrowserWindow, Menu, Notification, Tray, dialog, ipcMain, nativeImage, screen, session, shell } = require('electron');
+const { app, crashReporter, BrowserWindow, Menu, Notification, Tray, dialog, ipcMain, nativeImage, powerMonitor, screen, session, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const http = require('node:http');
 const { Readable } = require('node:stream');
@@ -242,6 +242,7 @@ if (located) {
 }
 
 const { CoreHost } = require('./core-host.cjs');
+const { watchDesktopPresence } = require('./desktop-presence.cjs');
 const { configuredLanguage, systemLanguage, textOf } = require('./i18n/index.cjs');
 const { RELEASES_URL, canUpdate, startUpdater } = require('./updater.cjs');
 const { takeInstallerFailure } = require('./installer-events.cjs');
@@ -679,6 +680,22 @@ function buildTray() {
   if (WIN) tray.on('right-click', () => void popupTray());
 }
 
+let stopDesktopPresence;
+core.on('proactive-chat', (enabled) => {
+  if (enabled && !stopDesktopPresence) {
+    stopDesktopPresence = watchDesktopPresence(powerMonitor, (state) => core.send({ type: 'companion:desktop-presence', state }));
+  } else if (!enabled) {
+    stopDesktopPresence?.();
+    stopDesktopPresence = undefined;
+  }
+});
+core.on('state', (state) => {
+  if (state !== 'running') {
+    stopDesktopPresence?.();
+    stopDesktopPresence = undefined;
+  }
+});
+
 core.on('ready', ({ language: next }) => {
   followLanguage(next);
   if (clickThrough) void setClickThrough(true);
@@ -751,6 +768,7 @@ app.on('window-all-closed', () => { /* stays in the tray */ });
 app.on('before-quit', (e) => {
   if (quitting) return;
   quitting = true;
+  stopDesktopPresence?.();
   e.preventDefault();
   tray?.destroy();
   tray = null;

@@ -1,6 +1,12 @@
 import type { en } from './strings.ts';
 
 export const S: Partial<typeof en> = {
+  proactiveChatLabel: "主動聊天",
+  proactiveChat: "允許 Coo 主動開口",
+  proactiveChatHint: "對話停了一會兒，或你回到電腦前時，Coo 可以主動開口。只讀取系統閒置狀態。",
+  proactiveFrequency: "主動聊天頻率",
+  proactiveLevels: { low: "偶爾", medium: "標準", high: "頻繁" },
+  proactiveTiming: (quiet: number, cooldown: number) => `對話安靜 ${quiet} 分鐘後可嘗試開口；即使沒有開口，兩次嘗試也至少間隔 ${cooldown} 分鐘。`,
   launchAtLoginLabel: "開機啟動",
   launchAtLogin: "開機時自動啟動 Coopanion",
   autoUpdateLabel: "自動更新",

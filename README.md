@@ -48,6 +48,7 @@ The interface comes in 11 languages: 简体中文, 繁體中文, English, 日本
 - Pick Coo, **DeepSeek Chan**, an animated whale girl with eight vendor color schemes and three outfits, or **Gemini Chan**, an animated cat girl with five color schemes. Other figure packs are imported on the Dress up page; see the [figure pack compatibility promise](packages/cortico-world-desktop-pet/README.md#形象包兼容承诺).
 - Coo comes in several colors, including Nai Coo and five Cultist Simulator principles, and can wear a hat, animal ears or a halo, headphones, an earring or a bow, glasses and neckwear. The size of the pet, its bubbles and the text can each be adjusted.
 - Ask Coo to remind you at a time of day or in a few minutes, and it sets an alarm.
+- Turn on **Habits → Behavior → Proactive chat** to let Coo start a conversation after a pause in the chat or when you return to your computer. Occasional waits for 4 quiet minutes and leaves at least 60 minutes between attempts; Standard (default) uses 2 and 20 minutes, Frequent uses 1 and 5. Changes apply immediately. Silent attempts count toward the interval; ordinary replies are unrestricted. Detecting your return uses the system’s idle state.
 - Install Worlds such as a QQ bot, a drawing room and small games from **World extensions → Extension market**.
 - Export Coo and its bubbles as an OBS Browser source with a transparent background, to put it on a stream.
 

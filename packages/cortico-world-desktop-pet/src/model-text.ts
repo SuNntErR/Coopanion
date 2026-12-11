@@ -46,6 +46,10 @@ export type NoPortrait = 'tab' | 'hidden' | 'no-body' | 'capture' | 'timeout' | 
 export const FIREWORKS_WORD = 'fireworks_2027';
 
 const zh = {
+  conversationOpportunity: (reason: 'quiet' | 'active') => `[主动聊天机会] ${reason === 'quiet' ? '刚才的对话已停了一会儿。' : '电脑在至少五分钟没有输入后刚恢复活跃。'}这次唤醒只用于聊天。顺着最近聊过的一个具体细节评论一句，或问个简短的后续问题，就可以开场；也可以聊新话题。开口时用 pet_say 发一个文字气泡，然后等对方回应。如果对方已经收尾，或没有自然的接话方式，就结束这一轮。优先回应同时收到的使用者消息。`,
+  conversationUnavailable: '这次主动聊天的机会已结束。请等新的互动。',
+  conversationOnlySay: '主动聊天时可以用 pet_say 开口，然后等对方回应。',
+  conversationOneBubble: '请用一个文字气泡开场。',
   /** Locale of the weekday in an event's time stamp. */
   dateLocale: 'zh-CN',
   typed: (user: string, text: string) => `[typed] ${user}:${text}`,
@@ -203,6 +207,10 @@ const zh = {
 };
 
 const en: typeof zh = {
+  conversationOpportunity: (reason) => `[conversation opportunity] ${reason === 'quiet' ? 'The last conversation has been quiet for a while.' : 'The computer has just become active after at least five minutes without input.'} This wake is for conversation. A short comment or follow-up question about a specific detail from the recent chat is enough to open; a new topic is fine too. If you speak, use pet_say for one text bubble and wait for a reply. End the turn if the person has wrapped up or there is no natural opening. Give any new message from the person priority.`,
+  conversationUnavailable: 'This conversation opportunity has ended. Wait for new input.',
+  conversationOnlySay: 'Use pet_say to open a conversation, then wait for the person to reply.',
+  conversationOneBubble: 'Use one text bubble to open the conversation.',
   dateLocale: 'en-US',
   typed: (user, text) => `[typed] ${user}: ${text}`,
   heard: (user, text) => `[voice] ${user}: ${text}`,

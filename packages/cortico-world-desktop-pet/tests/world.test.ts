@@ -15,6 +15,7 @@ import { FakePage } from './helpers/page.ts';
 import { ScriptedModel, startBot } from './helpers/harness.ts';
 import { HOST_ENV } from '../src/window-host.ts';
 import { petText } from '../src/i18n/index.ts';
+import { CONVERSATION_OPPORTUNITY, CONVERSATION_QUIET_MS, OPPORTUNITY_TTL_MS, PROACTIVE_COOLDOWN_MS, PROACTIVE_LINE, type ProactiveChatFrequency } from '../src/proactive-chat.ts';
 
 const ctx = { role: 'main', log: new FakeHost().log };
 
@@ -1195,6 +1196,191 @@ describe('size on screen', () => {
     expect(await (await post('/api/looks', { looks })).json()).toEqual([
       { id: 'a', name: 'A', skin: coo, scale: 3 }, { id: 'b', name: 'B', skin: whale }, { id: 'c', name: 'C', skin: coo },
     ]);
+  });
+});
+
+describe('proactive chat', () => {
+  const endTurn = { calls: [{ name: 'end_turn' }] };
+  const say = (script: string) => ({ name: 'pet_say', args: { script } });
+  const label = '[conversation opportunity]';
+
+  async function session(model: ScriptedModel, { enabled = () => true, root, frequency }: {
+    enabled?: () => boolean; root?: string; frequency?: () => ProactiveChatFrequency;
+  } = {}) {
+    const controls = { isPaused: () => false };
+    const definition = desktopPetDefinition({ canInitiateConversation: enabled, proactiveChatFrequency: frequency, controls, modelLanguage: () => 'en' });
+    const bot = await startBot({
+      worlds: [definition as never], model, root,
+      sections: { 'desktop-pet': { port: 0, window: { ...DESKTOP_PET_DEFAULTS.window, enabled: false }, asr: { ...DESKTOP_PET_DEFAULTS.asr, enabled: false } } },
+    });
+    controls.isPaused = () => bot.core.bus.isPaused();
+    cleanup.push(() => bot.stop());
+    const world = bot.assembly.mounted.find((w) => w.id === 'desktop-pet') as unknown as DesktopPetWorld;
+    const page = await windowPage(world);
+    cleanup.push(() => page.close());
+    const opportunities = () => bot.core.store.range({ source: 'desktop-pet', senderKey: CONVERSATION_OPPORTUNITY });
+    const openers = () => bot.core.store.range({ source: 'desktop-pet', senderKey: PROACTIVE_LINE });
+    const text = (m: Record<string, unknown>) => (m.beats as { text: string }[])?.map((beat) => beat.text).join('');
+    const nextLine = (line: string) => page.next((m) => m.t === 'say' && text(m) === line);
+    return { bot, world, page, opportunities, openers, nextLine };
+  }
+
+  function clock() {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2027, 5, 16, 12));
+    return (ms: number) => vi.setSystemTime(Date.now() + ms);
+  }
+
+  afterEach(() => vi.useRealTimers());
+
+  it('opens once after the previous bubble closes and the person can reply', async () => {
+    const advance = clock();
+    const reply = say('Blue tiles would work.');
+    const opener = say('Want to try a lighter border for those tiles?');
+    const answer = say('I would try cream.');
+    let initiated = false;
+    const model = new ScriptedModel((turn) => {
+      const context = JSON.stringify(turn.records);
+      if (context.includes(answer.args.script)) return endTurn;
+      if (context.includes('Which light color?')) return { calls: [answer] };
+      if (context.includes(label) && !initiated) { initiated = true; return { calls: [opener, opener] }; }
+      if (turn.n === 0) return { calls: [reply] };
+      return endTurn;
+    });
+    const { page, opportunities, openers, nextLine } = await session(model);
+    page.send({ t: 'text', text: 'What color should I make the tiles?' });
+    await nextLine(reply.args.script);
+    page.send({ t: 'bubble-busy', busy: true });
+    await expect.poll(() => model.turns.length).toBe(2);
+    advance(2 * CONVERSATION_QUIET_MS);
+    // The World observes the reported bubble state on its existing preferences cycle.
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    expect(opportunities()).toHaveLength(0);
+    page.send({ t: 'bubble-busy', busy: false });
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    advance(CONVERSATION_QUIET_MS);
+    await nextLine(opener.args.script);
+    await expect.poll(() => openers().length).toBe(1);
+    expect(opportunities()).toHaveLength(1);
+    page.send({ t: 'text', text: 'Which light color?' });
+    await nextLine(answer.args.script);
+    expect(openers()).toHaveLength(1);
+  });
+
+  it('can stay silent on a return and holds its cooldown across restarts', async () => {
+    const advance = clock();
+    const root = mkdtempSync(join(tmpdir(), 'coo-proactive-'));
+    cleanup.push(async () => { rmSync(root, { recursive: true, force: true }); });
+    let enabled = false;
+    const firstResources = cleanup.length;
+    const first = await session(new ScriptedModel(() => endTurn), { enabled: () => enabled, root });
+    first.world.setDesktopPresence('idle');
+    first.world.setDesktopPresence('active');
+    expect(first.opportunities()).toHaveLength(0);
+    enabled = true;
+    first.world.setDesktopPresence('idle');
+    first.world.setDesktopPresence('active');
+    await expect.poll(() => first.opportunities().length).toBe(1);
+    expect(first.openers()).toHaveLength(0);
+    expect(first.page.messages.some((m) => m.t === 'status' && m.status !== null)).toBe(false);
+    for (const finish of cleanup.splice(firstResources).reverse()) await finish();
+
+    const opener = say('A small sketch would be a nice way to start the day.');
+    const model = new ScriptedModel((turn) => turn.n === 0 ? { calls: [opener] } : endTurn);
+    advance(PROACTIVE_COOLDOWN_MS + 1);
+    let frequency: ProactiveChatFrequency = 'high';
+    const second = await session(model, { root, frequency: () => frequency });
+    frequency = 'low';
+    second.world.setDesktopPresence('idle');
+    second.world.setDesktopPresence('active');
+    expect(second.opportunities()).toHaveLength(1);
+    frequency = 'high';
+    second.world.setDesktopPresence('active');
+    expect(second.opportunities()).toHaveLength(1);
+    second.world.setDesktopPresence('idle');
+    second.world.setDesktopPresence('active');
+    await second.nextLine(opener.args.script);
+    expect(second.opportunities()).toHaveLength(2);
+  });
+
+  it('keeps the one-opener limit when an earlier touch arrives with the opportunity', async () => {
+    clock();
+    const opener = say('I thought of a new topic.');
+    const model = new ScriptedModel((turn) => turn.n === 0 ? { calls: [opener, say('A second opener.')] } : endTurn);
+    const { bot, world, page, openers, nextLine } = await session(model);
+    page.send({ t: 'touch', kind: 'pet' });
+    await expect.poll(() => bot.core.store.range({ source: 'desktop-pet', senderKey: 'desktop-pet.touch' }).length).toBe(1);
+    world.setDesktopPresence('idle');
+    world.setDesktopPresence('active');
+    await nextLine(opener.args.script);
+    await expect.poll(() => model.turns.length).toBe(2);
+    expect(JSON.stringify(model.turns[0]?.records)).toContain('[touch]');
+    expect(JSON.stringify(model.turns[1]?.records)).toContain('This conversation opportunity has ended.');
+    expect(openers()).toHaveLength(1);
+    expect(page.messages.filter((m) => m.t === 'say')).toHaveLength(0);
+  });
+
+  it('gives a new typed message priority over an in-flight opener', async () => {
+    clock();
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => { release = resolve; });
+    const response = say('Yes, I can help with that.');
+    const model = new ScriptedModel(async (turn) => {
+      if (turn.n === 0) {
+        await waiting;
+        return { calls: [say('An outdated opener.')] };
+      }
+      const context = JSON.stringify(turn.records);
+      return context.includes('Could you help?') && !context.includes(response.args.script) ? { calls: [response] } : endTurn;
+    });
+    const { bot, world, page, nextLine, openers } = await session(model);
+    try {
+      world.setDesktopPresence('idle');
+      world.setDesktopPresence('active');
+      await expect.poll(() => model.turns.length).toBe(1);
+      page.send({ t: 'text', text: 'Could you help?' });
+      await expect.poll(() => bot.core.store.range({ source: 'desktop-pet', senderKey: 'desktop-pet.text' }).length).toBe(1);
+      release();
+      await nextLine(response.args.script);
+      expect(openers()).toHaveLength(0);
+      expect(page.messages.filter((m) => m.t === 'say')).toHaveLength(0);
+    } finally { release(); }
+  });
+
+  it.each(['disabled', 'paused', 'hidden', 'locked', 'expired'] as const)('drops an in-flight opener when %s', async (reason) => {
+    const advance = clock();
+    let enabled = true;
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => { release = resolve; });
+    cleanup.push(async () => { release(); });
+    const model = new ScriptedModel(async (turn) => {
+      if (turn.n !== 0) return endTurn;
+      await waiting;
+      return { calls: [say('A late opener.')] };
+    });
+    const { bot, world, page, openers } = await session(model, { enabled: () => enabled });
+    try {
+      world.setDesktopPresence('idle');
+      world.setDesktopPresence('active');
+      await expect.poll(() => model.turns.length).toBe(1);
+      if (reason === 'disabled') enabled = false;
+      if (reason === 'paused') bot.core.bus.setPaused(true);
+      if (reason === 'locked') world.setDesktopPresence('locked');
+      if (reason === 'expired') advance(OPPORTUNITY_TTL_MS);
+      if (reason === 'hidden') {
+        page.send({ t: 'visibility', hidden: true });
+        await expect.poll(() => world.petState().onDesktop).toBe(false);
+      }
+      release();
+      if (reason === 'paused') {
+        // The current call can settle while paused. Resume after it attempts to speak.
+        await expect.poll(() => model.turns.length).toBeGreaterThanOrEqual(2);
+        bot.core.bus.setPaused(false);
+      } else await expect.poll(() => model.turns.length).toBeGreaterThanOrEqual(2);
+      expect(JSON.stringify(model.turns[1]?.records)).toContain('This conversation opportunity has ended.');
+      expect(openers()).toHaveLength(0);
+      expect(page.messages.filter((m) => m.t === 'say')).toHaveLength(0);
+    } finally { release(); }
   });
 });
 

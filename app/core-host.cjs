@@ -134,6 +134,8 @@ class CoreHost extends EventEmitter {
         this.emit('language', msg.language);
       } else if (msg?.type === 'companion:auto-update' && typeof msg.enabled === 'boolean') {
         this.emit('auto-update', msg.enabled);
+      } else if (msg?.type === 'companion:proactive-chat' && typeof msg.enabled === 'boolean') {
+        this.emit('proactive-chat', msg.enabled);
       } else if (msg?.type === 'cortico:ready') {
         this.dataDir = msg.dataDir;
       } else if (msg?.type === 'companion:locked') {

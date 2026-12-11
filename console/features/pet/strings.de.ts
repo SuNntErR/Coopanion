@@ -1,6 +1,12 @@
 import type { en } from './strings.ts';
 
 export const S: Partial<typeof en> = {
+  proactiveChatLabel: "Aktive Gesprächsaufnahme",
+  proactiveChat: "Coo darf Gespräche beginnen",
+  proactiveChatHint: "Coo kann nach einer Gesprächspause oder bei deiner Rückkehr an den Computer ein Gespräch beginnen. Dafür fragt Coo nur den Leerlaufstatus des Systems ab.",
+  proactiveFrequency: "Gesprächshäufigkeit",
+  proactiveLevels: { low: "Selten", medium: "Normal", high: "Häufig" },
+  proactiveTiming: (quiet: number, cooldown: number) => `Nach ${quiet} Min. Gesprächspause kann Coo etwas sagen. Zwischen zwei Versuchen liegen mindestens ${cooldown} Min., auch wenn Coo schweigt.`,
   launchAtLoginLabel: "Autostart",
   launchAtLogin: "Coopanion bei der Anmeldung starten",
   autoUpdateLabel: "Automatische Updates",

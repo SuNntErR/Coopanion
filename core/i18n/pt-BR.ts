@@ -5,6 +5,7 @@ const MAC = process.platform === 'darwin';
 
 const ptBR: Translation<CoreText> = {
   settings: {
+    proactiveChat: { title: "Conversa espontânea", description: "Coo pode iniciar uma conversa após uma pausa no bate-papo ou quando você volta ao computador. Coo só verifica o estado de inatividade do sistema.", frequency: "Frequência de conversa espontânea" },
     autoUpdate: { title: "Atualizações automáticas", description: "Baixa atualizações automaticamente e as instala ao sair. Desativar esta opção interrompe imediatamente a busca e os downloads e impede a instalação automática de atualizações já baixadas." },
     language: { title: 'Idioma', description: 'A interface e Coo usam este idioma. Vale na hora.' },
     telemetry: { title: 'Estatísticas de uso anônimas', description: 'Envia contagens de uso e configurações, nunca conversas, para ajudar a melhorar o Coopanion. Os campos estão listados em docs/TELEMETRY.md.' },

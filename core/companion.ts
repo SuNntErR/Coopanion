@@ -62,7 +62,8 @@ import { providerModules, registerProviderModules } from 'cortico/providers/regi
 import { withWorlds, type WorldDefinition, type WorldSection } from 'cortico/world.ts';
 import { InstanceLockedError } from 'cortico/core/instance-lock.ts';
 import { CONSOLE } from 'cortico/worlds/console/definition.ts';
-import { desktopPetDefinition, figurePacks, type DesktopPetWorld, type PetDialogHandle } from 'cortico-world-desktop-pet';
+import { desktopPetDefinition, figurePacks, type DesktopPetWorld, type DesktopPresence, type PetDialogHandle } from 'cortico-world-desktop-pet';
+import { DEFAULT_PROACTIVE_FREQUENCY, PROACTIVE_CHAT_FREQUENCIES, isProactiveChatFrequency, type ProactiveChatFrequency } from 'cortico-world-desktop-pet/proactive-chat';
 import COO, { CHATGPT, CHATGPT_PROVIDER, signedIn, usageLimited, vendorOf } from 'cortico-provider-coo';
 import { appWebUiAsset, bundledWebUiAssets } from './bundled-panels.ts';
 import { followPetLook, refreshFigureSchemes } from './console-theme.ts';
@@ -120,6 +121,9 @@ function watchTalk(bus: WakeBus): () => boolean {
 const TELEMETRY_KEY = 'companion.telemetry';
 /** Whether the Chat page shows the context ring; set on the 「习惯」 page. */
 const CONTEXT_RING_KEY = 'companion.contextRing';
+const PROACTIVE_CHAT_KEY = 'companion.proactiveChat';
+const PROACTIVE_FREQUENCY_KEY = 'companion.proactiveChatFrequency';
+type CompanionConfig = UpdateConfig & { companion: { proactiveChat?: boolean; proactiveChatFrequency?: ProactiveChatFrequency } };
 /** The `x-options` kind of the app language setting: the eleven languages, each named in itself. */
 const LANGUAGE_OPTIONS = 'coopanion.language';
 
@@ -140,6 +144,8 @@ function companionGroup(language: Language): ConfigGroup {
         language: { type: 'string', title: s.language.title, description: s.language.description, enum: [...LANGUAGES], 'x-options': LANGUAGE_OPTIONS, 'x-hot': true },
         [TELEMETRY_KEY]: { type: 'boolean', title: s.telemetry.title, description: s.telemetry.description },
         [CONTEXT_RING_KEY]: { type: 'boolean', title: s.contextRing.title, description: s.contextRing.description, 'x-hot': true },
+        [PROACTIVE_CHAT_KEY]: { type: 'boolean', title: s.proactiveChat.title, description: s.proactiveChat.description, 'x-hot': true },
+        [PROACTIVE_FREQUENCY_KEY]: { type: 'string', title: s.proactiveChat.frequency, enum: [...PROACTIVE_CHAT_FREQUENCIES], 'x-hot': true },
         ...autoUpdateProperties(language),
         // Cormini copies `rounds` when the bot is built, so a change applies from the next start
         'rounds.soft': { type: 'integer', title: s.roundsSoft.title, minimum: 1, 'x-suffix': s.roundsSoft.suffix, 'x-hot': false, description: s.roundsSoft.description },
@@ -437,10 +443,12 @@ export async function main(): Promise<void> {
   let guide: GuideDeps | null = null;
   /** Set once the deployment is loaded. */
   let telemetry: Telemetry | null = null;
-  let config: CoreConfig | null = null;
+  let config: (CoreConfig & CompanionConfig) | null = null;
   let notice: NoticeWorld | null = null;
   /** The introduction is running: the settings it makes are not told as changes. */
   let guiding = false;
+  let proactiveChatEnabled = false;
+  let desktopPresence: DesktopPresence = 'unknown';
   const guideRun = async (deps: GuideDeps) => {
     guiding = true;
     try { await runGuide(deps); } finally { guiding = false; }
@@ -474,7 +482,13 @@ export async function main(): Promise<void> {
     modelLanguage: () => modelLanguage(config?.language),
     replyLanguage: () => replyLanguage(config?.language),
     language,
-    onCreate: (world) => { pet = world; },
+    canInitiateConversation: () => proactiveChatEnabled && !guiding && bus !== null && !bus.isDeliveryBlocked() && bus.pendingImmediate() === 0,
+    proactiveChatFrequency: () => {
+      const frequency = config?.companion.proactiveChatFrequency;
+      return isProactiveChatFrequency(frequency) ? frequency : DEFAULT_PROACTIVE_FREQUENCY;
+    },
+    hasConversationModel: () => config !== null && hasKey(config),
+    onCreate: (world) => { pet = world; world.setDesktopPresence(desktopPresence); },
     onDesktopChange: (shown) => process.send?.({ type: 'companion:pet-shown', shown }),
     onClickThroughChange: (on) => process.send?.({ type: 'companion:click-through', on }),
     onCuaAnswer: (answer) => {
@@ -507,7 +521,7 @@ export async function main(): Promise<void> {
   const base = await cormini();
   /** Coo's Persona, once the bot is built. */
   let coo: CoopanionPersona | null = null;
-  const definitionBase: BotDefinition<CorminiConfig & UpdateConfig> = {
+  const definitionBase: BotDefinition<CorminiConfig & CompanionConfig> = {
     ...base.definition,
     declares: [CONSOLE.id, DESKTOP_PET.id, NOTICE.id],
     // Cormini's tools under the same names; the memory differs by PARTNER.md and the version history
@@ -528,7 +542,7 @@ export async function main(): Promise<void> {
       // e2e harnesses give their persona
       rounds: { soft: 20, hard: 40 },
       context: { ...base.definition.defaults().context, maxTokens: 128_000, keepRatio: 0.25 },
-      companion: { telemetry: true, contextRing: false, autoUpdate: AUTO_UPDATE_DEFAULT },
+      companion: { telemetry: true, contextRing: false, autoUpdate: AUTO_UPDATE_DEFAULT, proactiveChat: false, proactiveChatFrequency: DEFAULT_PROACTIVE_FREQUENCY },
     }),
     // Cormini's own build with Coo's Persona class; the workspace is snapshotted before Coo can write to it
     build: (loaded, worlds) => {
@@ -653,14 +667,36 @@ export async function main(): Promise<void> {
     }
   };
   const update = sayUpdates(loaded.config, () => pet, () => guiding);
-  process.on('message', (msg: { type?: string; step?: UpdateStep | null }) => {
+  process.on('message', (msg: { type?: string; step?: UpdateStep | null; state?: DesktopPresence }) => {
     if (msg?.type === 'companion:shutdown') void shutdown('应用退出');
     else if (msg?.type === 'companion:update') {
       const step = msg.step;
       if (step === null) update(null);
       else if (step && typeof step.version === 'string' && (step.phase === 'downloading' || step.phase === 'ready' || step.phase === 'failed')) update(step);
+    } else if (msg?.type === 'companion:desktop-presence' && proactiveChatEnabled) {
+      const state = msg.state;
+      if (state === 'active' || state === 'idle' || state === 'locked' || state === 'unknown') {
+        desktopPresence = state;
+        (pet as DesktopPetWorld | null)?.setDesktopPresence(state);
+      }
     }
   });
+  proactiveChatEnabled = loaded.config.companion.proactiveChat === true;
+  Object.defineProperty(loaded.config.companion, 'proactiveChat', {
+    enumerable: true,
+    configurable: true,
+    get: () => proactiveChatEnabled,
+    set: (enabled: boolean) => {
+      if (proactiveChatEnabled === enabled) return;
+      proactiveChatEnabled = enabled;
+      if (!enabled) {
+        desktopPresence = 'unknown';
+        (pet as DesktopPetWorld | null)?.setDesktopPresence('unknown');
+      }
+      process.send?.({ type: 'companion:proactive-chat', enabled });
+    },
+  });
+  process.send?.({ type: 'companion:proactive-chat', enabled: proactiveChatEnabled });
   process.on('disconnect', () => void shutdown('应用进程已退出'));
   process.on('SIGINT', () => void shutdown('SIGINT'));
   process.on('SIGTERM', () => void shutdown('SIGTERM'));

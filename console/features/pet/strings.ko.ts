@@ -1,6 +1,12 @@
 import type { en } from './strings.ts';
 
 export const S: Partial<typeof en> = {
+  proactiveChatLabel: "먼저 말 걸기",
+  proactiveChat: "Coo가 먼저 말을 걸도록 허용",
+  proactiveChatHint: "대화가 잠시 멈추거나 컴퓨터로 돌아왔을 때 Coo가 먼저 말을 걸 수 있습니다. 시스템의 유휴 상태만 확인합니다.",
+  proactiveFrequency: "먼저 말 거는 빈도",
+  proactiveLevels: { low: "가끔", medium: "보통", high: "자주" },
+  proactiveTiming: (quiet: number, cooldown: number) => `대화가 ${quiet}분간 조용하면 Coo가 먼저 말을 걸 수 있습니다. 말을 걸지 않았더라도 다음 시도까지 최소 ${cooldown}분을 기다립니다.`,
   launchAtLoginLabel: "자동 시작",
   launchAtLogin: "로그인할 때 Coopanion 시작",
   autoUpdateLabel: "자동 업데이트",

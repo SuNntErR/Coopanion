@@ -10,6 +10,7 @@ import type { Answer } from './cua/engine-ipc.ts';
 import { CUA_OFF_TOOL_DECLS, CUA_TOOL_DECLS } from './cua/tools.ts';
 import { petToolDecls } from './tools.ts';
 import { SELF_TYPE } from './chat.ts';
+import { CONVERSATION_OPPORTUNITY, type ProactiveChatFrequency } from './proactive-chat.ts';
 import { petText } from './i18n/index.ts';
 
 /** Every tool the World can give (the computer-use ones while computer use is on, the way to its switch while it is off) and every event it pushes. */
@@ -38,6 +39,11 @@ const DESCRIBE: WorldDescribe = {
     pet_cua_wait: { zh: '等待几秒,然后截图。', en: 'Waits a few seconds, then takes a screenshot.' },
   }),
   events: [
+    {
+      type: CONVERSATION_OPPORTUNITY,
+      description: { zh: '对话停了一会儿，或电脑从空闲恢复活跃，桌宠可以决定是否主动开口。', en: 'The conversation has gone quiet or the computer is active again, giving the pet an opportunity to start a conversation.' },
+      trigger: 'flush',
+    },
     {
       type: 'desktop-pet.message',
       description: { zh: '使用者在气泡里或对话页上打了字,对话页上的可带图片。', en: 'The person typed a message in the bubble or on the chat page; one from the chat page may carry images.' },
@@ -80,6 +86,10 @@ export interface DesktopPetAssembly {
   botName?(): string;
   /** Run controls for the menu header; see `PetBotControls`. */
   controls?: PetBotControls;
+  /** Whether the embedding app has enabled proactive chat and can accept a new wake. */
+  canInitiateConversation?(): boolean;
+  proactiveChatFrequency?(): ProactiveChatFrequency;
+  hasConversationModel?(): boolean;
   /** Called with each World instance Core creates, for an app that calls `confirm` on it. */
   onCreate?(world: DesktopPetWorld): void;
   /** Called after the dressing page saves a look, with that look as saved. */
@@ -127,6 +137,9 @@ export function desktopPetDefinition(assembly: DesktopPetAssembly = {}): WorldDe
         storeAsrApiKey: (key) => ctx.storeSecret(DESKTOP_PET_SECRETS.asrApiKey, key),
         botName: () => assembly.botName?.() ?? ctx.botName,
         controls: assembly.controls,
+        canInitiateConversation: assembly.canInitiateConversation,
+        proactiveChatFrequency: assembly.proactiveChatFrequency,
+        hasConversationModel: assembly.hasConversationModel,
         packRoots: () => [join(ctx.dataDir, 'figures'), ...assembly.packRoots?.() ?? []],
         packDir: () => join(ctx.dataDir, 'figures'),
         onBotChange: () => assembly.onBotChange?.(),
