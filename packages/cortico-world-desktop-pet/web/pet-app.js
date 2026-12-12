@@ -795,25 +795,19 @@ function heldByCursor(it) {
   return it.cursorHolding;
 }
 
-/**
- * A click on a line's bubble, away from its links, ends the whole line as the person's own lines close: its voice
- * stops and its later beats are dropped. On a question still typing, the click writes the rest of it out without the
- * voice, and its options follow in the next frame (stepDialog).
- */
 bubble.addEventListener('click', (e) => {
   if (bubble.hidden || e.target.closest('a')) return;
   if (item?.kind === 'ask' && item.shown < item.text.length) {
     speech.stop();
     item.shown = item.text.length;
     bubble.querySelector('.b-text').replaceChildren(linked(item.text, item.shown));
+    // stepDialog shows the options on the next frame.
     return;
   }
-  if (item?.kind !== 'say' || item.skippedAt !== undefined) return;
-  item.skippedAt = T;
+  if (item?.kind !== 'say') return;
   send({ t: 'skipped', id: item.id });
-  speech.stop();
   sfx.tick();
-  bubble.classList.add('fading');
+  openInput();
 });
 
 /**
@@ -837,7 +831,6 @@ function stepDialog(dt) {
   const it = item;
   if (!it) return;
   if (it.kind === 'say') {
-    if (it.skippedAt !== undefined) { if (T - it.skippedAt >= LINE_FADE) closeBubble(); return; }
     const held = heldByCursor(it);
     if (it.i < 0 || it.beatDone) {
       if (it.beatDone) {
